@@ -2,3 +2,4 @@ pyTelegramBotAPI
 tradingview-ta
 matplotlib
 flask
+request
