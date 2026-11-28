@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import os
 import threading
@@ -6,6 +6,7 @@ import time
 from flask import Flask
 import matplotlib
 import matplotlib.pyplot as plt
+import requests
 import telebot
 from telebot import types
 from tradingview_ta import Interval, TA_Handler
@@ -59,6 +60,29 @@ TIMEFRAMES = {
 user_selections = {}
 user_stats = {}
 
+# Кеш календаря новин: {"fetched_at": datetime | None, "events": list}
+news_cache = {"fetched_at": None, "events": []}
+CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+
+def get_calendar_events(now_utc):
+  fetched_at = news_cache["fetched_at"]
+  if fetched_at and (now_utc - fetched_at) < timedelta(hours=1):
+    return news_cache["events"]
+
+  try:
+    resp = requests.get(CALENDAR_URL, timeout=8)
+    resp.raise_for_status()
+    data = resp.json()
+    if isinstance(data, list):
+      news_cache["events"] = data
+      news_cache["fetched_at"] = now_utc
+      return data
+  except Exception as e:
+    print(f"Помилка завантаження календаря новин: {e}")
+
+  return news_cache["events"]
+
 
 def generate_chart_image(pair, current_price, ema50):
   plt.figure(figsize=(6, 3.5), facecolor="#1e1e1e")
@@ -110,21 +134,56 @@ def generate_chart_image(pair, current_price, ema50):
 
 
 def check_news_alert():
-  now = datetime.now(timezone.utc)
-  current_hour = now.hour
-  current_minute = now.minute
+  now_utc = datetime.now(timezone.utc)
 
-  # Перевірка вікна 14:30 - 17:30 UTC
-  if (
-      (current_hour == 14 and current_minute >= 30)
-      or (current_hour in [15, 16])
-      or (current_hour == 17 and current_minute <= 30)
-  ):
+  # Субота (5) і неділя (6)
+  if now_utc.weekday() in (5, 6):
     return (
-        "⚠️ УВАГА (НОВИННИЙ ФОН): Зараз час можливого виходу важливих"
-        " економічних новин! Волатильність підвищена."
+        "✅ Новинний фон: Вихідні, ринки закриті. Важливих новин немає."
     )
-  return "✅ Новинний фон: Спокійно. Значних новинних ризиків немає."
+
+  events = get_calendar_events(now_utc)
+  if not events:
+    return (
+        "ℹ️ Новинний фон: Не вдалося оновити календар, будьте обережні."
+    )
+
+  window_start = now_utc - timedelta(minutes=30)
+  window_end = now_utc + timedelta(minutes=30)
+  upcoming = []
+
+  for item in events:
+    impact = str(item.get("impact", ""))
+    if impact not in ("High", "Medium"):
+      continue
+
+    date_str = item.get("date")
+    if not date_str:
+      continue
+
+    try:
+      event_dt = datetime.fromisoformat(date_str)
+      if event_dt.tzinfo is None:
+        event_dt = event_dt.replace(tzinfo=timezone.utc)
+      else:
+        event_dt = event_dt.astimezone(timezone.utc)
+    except ValueError:
+      continue
+
+    if window_start <= event_dt <= window_end:
+      currency = item.get("country", "")
+      title = item.get("title", "Подія")
+      lvl = "висока" if impact == "High" else "середня"
+      upcoming.append(f"{currency} — {title} ({lvl})")
+
+  if upcoming:
+    preview = "; ".join(upcoming[:3])
+    return (
+        f"⚠️ УВАГА (НОВИННИЙ ФОН): Зараз поруч вихід важливих новин:"
+        f" {preview}. Можлива підвищена волатильність!"
+    )
+
+  return "✅ Новинний фон: Спокійно. Значних новинних ризиків зараз немає."
 
 
 def get_assets_keyboard():
@@ -373,4 +432,4 @@ if __name__ == "__main__":
 
   port = int(os.environ.get("PORT", 8080))
   app.run(host="0.0.0.0", port=port)
-                      
+        
