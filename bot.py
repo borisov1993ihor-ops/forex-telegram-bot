@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import io
 import os
 import threading
@@ -13,7 +13,6 @@ from tradingview_ta import Interval, TA_Handler
 # Налаштування matplotlib для роботи без монітора
 matplotlib.use("Agg")
 
-# Безпечне отримання токена та перевірка в логах
 TOKEN = os.getenv("BOT_TOKEN")
 print(
     f"ПЕРЕВІРКА ТОКЕНА: {TOKEN[:5] if TOKEN else 'ВІДСУТНІЙ'}... (довжина:"
@@ -21,7 +20,6 @@ print(
 )
 bot = telebot.TeleBot(TOKEN)
 
-# Оновлений список пар за вашим запитом
 ASSETS = {
     "AUDJPY": {"screener": "forex", "exchange": "FX"},
     "EURUSD": {"screener": "forex", "exchange": "FX"},
@@ -44,7 +42,6 @@ ASSETS = {
     "GBPCHF": {"screener": "forex", "exchange": "FX"},
 }
 
-# Таймфрейми
 TIMEFRAMES = {
     "1 хвилина": {"interval": Interval.INTERVAL_1_MINUTE, "seconds": 1 * 60},
     "5 хвилин": {"interval": Interval.INTERVAL_5_MINUTES, "seconds": 5 * 60},
@@ -73,8 +70,7 @@ def generate_chart_image(pair, current_price, ema50):
   ):
     x = range(10)
     y = [
-        current_price
-        + (i - 5) * (current_price * 0.0005)
+        current_price + (i - 5) * (current_price * 0.0005)
         for i in range(10)
     ]
     y[-1] = current_price
@@ -101,7 +97,9 @@ def generate_chart_image(pair, current_price, ema50):
   for spine in ax.spines.values():
     spine.set_edgecolor("#444444")
 
-  plt.legend(loc="upper left", facecolor="#222222", labelcolor="white", fontsize=8)
+  plt.legend(
+      loc="upper left", facecolor="#222222", labelcolor="white", fontsize=8
+  )
   plt.tight_layout()
 
   buf = io.BytesIO()
@@ -112,10 +110,11 @@ def generate_chart_image(pair, current_price, ema50):
 
 
 def check_news_alert():
-  now = datetime.now()
+  now = datetime.now(timezone.utc)
   current_hour = now.hour
   current_minute = now.minute
 
+  # Перевірка вікна 14:30 - 17:30 UTC
   if (
       (current_hour == 14 and current_minute >= 30)
       or (current_hour in [15, 16])
@@ -243,28 +242,20 @@ def choose_timeframe(message):
     current_price = indicators.get("close", 0)
     ema50 = indicators.get("EMA50", current_price)
 
-    if isinstance(current_price, (int, float)):
-      current_price_str = (
-          f"{current_price:.5f}" if current_price < 10 else f"{current_price:.2f}"
+    current_price_str = (
+        f"{current_price:.5f}" if current_price < 10 else f"{current_price:.2f}"
+    )
+
+    if current_price > ema50:
+      sr_analysis = (
+          "• Рівні (Підтримка/Опір): Ціна вище EMA 50. Лінія EMA 50 діє як"
+          " динамічна зона підтримки."
       )
     else:
-      current_price_str = str(current_price)
-
-    if isinstance(current_price, (int, float)) and isinstance(
-        ema50, (int, float)
-    ):
-      if current_price > ema50:
-        sr_analysis = (
-            "• Рівні (Підтримка/Опір): Ціна вище EMA 50. Лінія EMA 50 діє як"
-            " динамічна зона підтримки."
-        )
-      else:
-        sr_analysis = (
-            "• Рівні (Підтримка/Опір): Ціна нижче EMA 50. Лінія EMA 50 діє як"
-            " динамічна зона опору."
-        )
-    else:
-      sr_analysis = "• Рівні (Підтримка/Опір): Дані EMA 50 недоступні."
+      sr_analysis = (
+          "• Рівні (Підтримка/Опір): Ціна нижче EMA 50. Лінія EMA 50 діє як"
+          " динамічна зона опору."
+      )
 
     if "BUY" in rec:
       signal_emoji = "🟢"
@@ -365,7 +356,6 @@ def handle_trade_result(call):
   bot.answer_callback_query(call.id, "Результат збережено!")
 
 
-# Міні-вебсервер на Flask для Render
 app = Flask("")
 
 
@@ -375,15 +365,12 @@ def home():
 
 
 if __name__ == "__main__":
-  # Запускаємо телеграм-бота у фоновому потоці
   bot_thread = threading.Thread(
       target=lambda: bot.infinity_polling(none_stop=True)
   )
   bot_thread.daemon = True
   bot_thread.start()
-  print("Бот запущено у фоні!")
 
-  # Flask запускаємо в основному потоці для відкриття порту Render
   port = int(os.environ.get("PORT", 8080))
   app.run(host="0.0.0.0", port=port)
-      
+                      
